@@ -1,0 +1,90 @@
+services:
+  minio:
+    image: alpine/minio:latest-release
+    container_name: minio
+    user: root
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    networks:
+      - monitor
+    restart: unless-stopped
+
+  minio-init:
+    image: pgsty/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 10;
+      mc alias set local http://minio:9000 minioadmin minioadmin123;
+      mc mb --ignore-existing local/influxdb-data;
+      exit 0;
+      "
+    networks:
+      - monitor
+
+  influxdb3:
+    image: influxdb:3-core
+    container_name: influxdb3
+    ports:
+      - "8181:8181"
+    environment:
+      INFLUXDB3_NODE_ID: influxdb-node-1
+      INFLUXDB3_OBJECT_STORE: s3
+      INFLUXDB3_BUCKET: influxdb-data
+      INFLUXDB3_HOST_ID: influxdb-node-1
+      INFLUXDB3_TOKEN: my-super-secret-token
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin123
+      AWS_ENDPOINT: http://minio:9000
+      AWS_ALLOW_HTTP: "true"
+    volumes:
+      - influxdb_data:/var/lib/influxdb3
+    depends_on:
+      - minio
+    networks:
+      - monitor
+    restart: unless-stopped
+
+  telegraf:
+    image: telegraf:latest
+    container_name: telegraf
+    user: root
+    volumes:
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+    depends_on:
+      - influxdb3
+    networks:
+      - monitor
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - influxdb3
+    networks:
+      - monitor
+    restart: unless-stopped
+
+volumes:
+  minio_data:
+  influxdb_data:
+  grafana_data:
+
+networks:
+  monitor:
+    driver: bridge
